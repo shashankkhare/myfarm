@@ -1,0 +1,25 @@
+name: myfarm_shared
+description: Shared offline-first domain models, audit trail types, and Couchbase Lite database backend for MyFarm (humans and robots).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: '>=3.3.4 <4.0.0'
+  flutter: '>=3.19.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cbl: ^4.0.0-dev.9
+  logger: ^2.4.0
+  uuid: ^4.5.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+hooks:
+  user_defines:
+    cbl:
+      edition: community

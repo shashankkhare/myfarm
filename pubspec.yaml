@@ -1,0 +1,42 @@
+name: myfarm
+description: Offline-first distributed organic farm asset management app for humans, bots, and robots.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.3.4 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+  cbl: ^4.0.0-dev.9
+  myfarm_shared:
+    path: ./myfarm_shared
+
+  # Open-source GIS & Offline Map Components
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+
+  # Local storage, preferences, IDs & optional offline tile pack downloader
+  path_provider: ^2.1.4
+  shared_preferences: ^2.3.2
+  logger: ^2.4.0
+  uuid: ^4.5.1
+  http: ^1.2.2
+  intl: ^0.19.0
+  turf: ^0.0.14
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+hooks:
+  user_defines:
+    cbl:
+      edition: community
