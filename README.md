@@ -1,25 +1,29 @@
-# MyFarm — Offline-First Distributed Organic Farm Asset Management
+# MyFarm — Offline-First Distributed Farm Operation Automation
 
-MyFarm is an offline-first, distributed asset management application for organic farms, built with Flutter and **Couchbase Lite (`cbl`) + Couchbase Server / Sync Gateway** (the same distributed sync architecture as MoonyPanda).
+MyFarm is a complete, **100% offline-first farm operation automation platform** for organic farms, built with Flutter, **Couchbase Lite (`cbl`) + Couchbase Server / Sync Gateway**, **ESP32 Mesh IoT**, and **Local AI (Ollama + MCP)** — with zero internet dependence.
 
-- **Zero internet dependence:** All phones, tablets, Linux farm workstations, software bots, and autonomous field robots read/write to their own embedded Couchbase Lite database and sync over the farm's local Wi-Fi/LAN with the central on-farm Couchbase server.
-- **Spatial GIS layout:** Organize the farm into **Plots → Zones → Beds / Trees / Structures**, with GIS polygon boundaries (`GeoPoint` rings) and GeoJSON export (QGIS / ROS2 ready).
-- **Offline open-source GIS map & Farm Workstation Dashboard:** Built on `flutter_map` + `latlong2` with a strictly offline local tile provider (`OfflineFileTileProvider`), optional offline tile pack downloader (OpenStreetMap or local farm LAN tile server), docked Farm Workstation KPI & tracker sidebar on wide screens, **Attach Existing Asset to Map**, and **Live Moving Trackers** (Humans via GPS, Robots via RTK-GPS, Livestock/Machinery via field Camera Vision or local Beacons).
-- **Polymorphic field assets:** Track equipment, tools, machinery, organic inputs & inventory (compost, seeds, bio-inputs), livestock, trees/crops, sensors, robots, and infrastructure placed either in a Plot/Zone/Bed/Tree or anywhere in the field by GPS coordinate.
-- **Actors & Audit Trail:** Admins create and manage **Humans**, **Software Bots**, and **Autonomous Robots**. Every action appends to an immutable, conflict-free `ActivityLog`.
+## Key Capabilities
+
+- **Zero-internet distributed sync:** Phones, tablets, Linux farm workstations, software bots, and autonomous field robots read/write to their own embedded Couchbase Lite database and sync over the farm's local Wi-Fi/LAN with the central on-farm Couchbase server.
+- **Natural-language AI automation bots (Local Ollama + MCP):** Define farm monitoring and automation bots in plain English (e.g., *"Check humidity on Bed 1 every 30m, alert if < 40%"*). Bots compile into structured `BotDefinition`s and run locally via the **MyFarm MCP Server (FastMCP)** and **Ollama Bot Runner**, backed by a built-in offline **Organic Agronomy Knowledge Base** (crops, fruit trees, agroforestry, spices, and NCOF bioformulations).
+- **ESP32 multi-hop mesh IoT & automated actuation:** Unified ESP32 field node firmware for soil moisture, humidity, temperature, battery telemetry, and solenoid valve relay actuation (with built-in 30-minute hardware failsafe), paired with a USB mesh root gateway, Serial-to-MQTT bridge, and workstation node provisioning.
+- **Spatial GIS layout & live tracking:** Organize the farm into **Plots → Zones → Beds / Trees / Structures** with GIS polygon boundaries (`GeoPoint` rings) and GeoJSON export (QGIS / ROS2 ready). Includes a strictly offline `flutter_map` tile viewer, docked Farm Workstation dashboard, and **live moving trackers** (humans via GPS, robots via RTK-GPS, livestock/machinery via field camera vision or local beacons).
+- **Workforce, robots, assets & task orchestration:** Coordinate **Humans**, **Software Bots**, and **Autonomous Robots**; dispatch and track tasks (including 1-click task creation from AI bot alerts); manage equipment, machinery, organic inputs/inventory, livestock, crops, sensors, and infrastructure; and record every action in an immutable, conflict-free `ActivityLog`.
 
 ## Project Structure
 
-- `lib/` — Flutter application (Android, iOS, Linux Desktop)
-  - `lib/services/farm_store.dart` — Local Couchbase Lite state store, Admin actor controls, LAN sync controls, GeoJSON export
+- `lib/` — Flutter application (Android, iOS, Linux Desktop Workstation)
+  - `lib/services/farm_store.dart` — Local Couchbase Lite state store, actor controls, LAN sync, GeoJSON export
+  - `lib/services/natural_language_bot_compiler.dart` — Plain-English to `BotDefinition` compiler (local Ollama)
+  - `lib/services/esp32_node_provisioner.dart` — One-click ESP32 field node & mesh gateway flashing/handshake
   - `lib/services/offline_tile_manager.dart` — Strictly offline GIS tile provider + offline region downloader
-  - `lib/ui/screens/farm_map_tab.dart` — Interactive offline GIS farm layout map
-  - `lib/ui/screens/land_hierarchy_tab.dart` — Plots → Zones → Beds & Trees explorer
-  - `lib/ui/screens/assets_tab.dart` — Searchable & filterable asset registry
-  - `lib/ui/screens/tasks_logs_tab.dart` — Tasks (humans/bots/robots) & immutable Audit Log
-  - `lib/ui/screens/sync_actors_tab.dart` — Farm LAN Sync Gateway config & Admin actor creation
-- `myfarm_shared/` — Shared Dart package (models + `FarmDatabaseBackend`) reusable by future Dart bots/robots
-- `deployment/` — On-farm Couchbase Server + Sync Gateway setup scripts (`databasesetup.sh`, `sync_function.js`)
+  - `lib/ui/screens/` — GIS Map, Land Hierarchy, Assets, Tasks, Workers, Logs & AI, and Sync/Settings screens
+- `myfarm_shared/` — Shared Dart package (domain models + `FarmDatabaseBackend`) reusable by Dart bots & robots
+- `deployment/` — On-farm infrastructure & automation stack:
+  - `deployment/mcp_server/` — Python FastMCP server, Ollama bot runner, and offline Indian organic agronomy knowledge base
+  - `deployment/esp32_mesh/` — Unified ESP32 field node firmware, USB mesh gateway firmware, and Serial ↔ MQTT bridge
+  - `deployment/databasesetup.sh`, `sync_function.js`, `install_workstation.sh`, `build_deb.sh` — On-farm Couchbase Server, Sync Gateway, and Linux workstation packaging/setup
+- `docs/` — [System Architecture](docs/ARCHITECTURE.md) and [Data Model](docs/DATA_MODEL.md)
 
 ## Running Locally
 
@@ -28,6 +32,9 @@ cd myfarm
 flutter run -d linux   # or -d android / -d ios
 ```
 
-## Setting Up the Central On-Farm Server
+## On-Farm Deployment & Automation Setup
 
-See [`deployment/README.md`](deployment/README.md) for installing Couchbase Server & Sync Gateway on your local farm server.
+- **Central Server & Workstation:** See [`deployment/README.md`](deployment/README.md)
+- **Local MCP Server & Ollama Bot Runner:** See [`deployment/mcp_server/README.md`](deployment/mcp_server/README.md)
+- **ESP32 Mesh Sensors & Valve Relays:** See [`deployment/esp32_mesh/README.md`](deployment/esp32_mesh/README.md)
+- **Architecture & Data Model:** See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md)
