@@ -1,6 +1,6 @@
-# MyFarm — Offline-First Distributed Farm Operation Automation
+# MyFarm — AI-Enabled, Offline-First Farm Operation Automation Platform
 
-MyFarm is a complete, **100% offline-first farm operation automation platform** for organic farms, built with Flutter, **Couchbase Lite (`cbl`) + Couchbase Server / Sync Gateway**, **ESP32 Mesh IoT**, and **Local AI (Ollama + MCP)** — with zero internet dependence.
+MyFarm is an **AI-enabled, 100% offline-first farm operation automation platform** built with Flutter, **Local AI (Ollama + MCP)**, **Couchbase Lite (`cbl`) + Couchbase Server / Sync Gateway**, and **ESP32 Multi-Gateway Mesh IoT** — with zero internet dependence.
 
 ## Key Capabilities
 
