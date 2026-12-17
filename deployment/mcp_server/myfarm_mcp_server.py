@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+import zlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,6 +31,7 @@ MQTT_PORT = int(os.environ.get("MYFARM_MQTT_PORT", "1883"))
 
 # In-memory live cache of ESP32/MQTT sensor & valve telemetry (zero Couchbase _rev bloat)
 _LIVE_MQTT_CACHE: dict[str, dict[str, Any]] = {}
+_LIVE_GATEWAYS: dict[str, dict[str, Any]] = {}
 _MQTT_CLIENT: Any = None
 
 
@@ -40,20 +42,31 @@ def _ensure_mqtt_listener() -> None:
     try:
         import paho.mqtt.client as mqtt
 
-        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="myfarm-mcp-server")
+        client = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2,
+            client_id=f"myfarm-mcp-server-{os.getpid()}",
+        )
 
         def on_connect(c: Any, userdata: Any, flags: Any, rc: Any, props: Any = None) -> None:
             c.subscribe("myfarm/+/sensor/+/telemetry")
             c.subscribe("myfarm/+/valve/+/state")
+            c.subscribe("myfarm/+/gateway/+/heartbeat")
             c.subscribe("myfarm/+/gateway/heartbeat")
 
         def on_message(c: Any, userdata: Any, msg: Any) -> None:
             try:
                 data = json.loads(msg.payload.decode("utf-8"))
-                if msg.topic.endswith("/gateway/heartbeat"):
+                parts = msg.topic.split("/")
+                if len(parts) == 5 and parts[2] == "gateway" and parts[4] == "heartbeat":
+                    gw_id = data.get("gatewayId") or parts[3]
+                    _LIVE_GATEWAYS[gw_id] = data
+                    _LIVE_MQTT_CACHE["mesh_gateway"] = data
+                elif msg.topic.endswith("/gateway/heartbeat"):
+                    gw_id = data.get("gatewayId") or data.get("mac") or "default"
+                    _LIVE_GATEWAYS[gw_id] = data
                     _LIVE_MQTT_CACHE["mesh_gateway"] = data
                 else:
-                    asset_id = data.get("assetId") or msg.topic.split("/")[3]
+                    asset_id = data.get("assetId") or parts[3]
                     _LIVE_MQTT_CACHE[asset_id] = data
             except Exception:
                 pass
@@ -189,29 +202,51 @@ def get_latest_telemetry(
 
 
 @mcp.tool()
+def list_gateways(farm_id: str | None = None) -> list[dict[str, Any]]:
+    """Return live heartbeat snapshots for all discovered farm mesh/IoT gateways."""
+    _ensure_mqtt_listener()
+    gateways = list(_LIVE_GATEWAYS.values())
+    if farm_id:
+        gateways = [g for g in gateways if g.get("farmId") in (None, farm_id)]
+    return gateways
+
+
+@mcp.tool()
 def control_valve(
     farm_id: str,
     asset_id: str,
     state: str,
     duration_sec: int = 300,
     issued_by: str = "actor_bot_ai",
+    gateway_id: str | None = None,
 ) -> dict[str, Any]:
     """
     Publish an audited OPEN/CLOSE command to an ESP32 mesh solenoid valve via
-    Mosquitto MQTT (hardware-capped at 1800s failsafe) and log an ActivityLog.
+    Mosquitto MQTT (hardware-capped at 1800s failsafe). Optionally target a
+    specific `gateway_id`; otherwise gateways route automatically with `cmdId`
+    deduplication.
     """
     _ensure_mqtt_listener()
     norm_state = "OPEN" if state.upper() == "OPEN" else "CLOSED"
     safe_duration = max(5, min(int(duration_sec), 1800))
-    cmd = {
+    now_iso = datetime.now(timezone.utc).isoformat()
+    cmd_id = zlib.crc32(
+        f"{farm_id}:{asset_id}:{norm_state}:{safe_duration}:{now_iso}".encode("utf-8")
+    ) & 0xFFFFFFFF
+    if cmd_id == 0:
+        cmd_id = 1
+    cmd: dict[str, Any] = {
         "kind": "valve_cmd",
+        "cmdId": cmd_id,
         "farmId": farm_id,
         "assetId": asset_id,
         "state": norm_state,
         "durationSec": safe_duration,
         "issuedBy": issued_by,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": now_iso,
     }
+    if gateway_id:
+        cmd["gatewayId"] = gateway_id
     topic = f"myfarm/{farm_id}/valve/{asset_id}/cmd"
     if _MQTT_CLIENT is not None:
         _MQTT_CLIENT.publish(topic, json.dumps(cmd), qos=1)

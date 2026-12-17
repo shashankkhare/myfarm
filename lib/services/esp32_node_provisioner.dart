@@ -52,9 +52,14 @@ enum GatewayHealthLevel {
       };
 }
 
-/// Snapshot returned by [Esp32NodeProvisioner.checkGatewayHealth].
+/// Snapshot returned by [Esp32NodeProvisioner.checkGatewayHealth] and
+/// [Esp32NodeProvisioner.checkAllGatewaysHealth].
 class GatewayHealthStatus {
   final GatewayHealthLevel level;
+  final String? gatewayId;
+  final String? name;
+  final String? zone;
+  final String protocol;
   final String? port;
   final String? macAddress;
   final int? channel;
@@ -68,6 +73,10 @@ class GatewayHealthStatus {
 
   const GatewayHealthStatus({
     required this.level,
+    this.gatewayId,
+    this.name,
+    this.zone,
+    this.protocol = 'espnow',
     this.port,
     this.macAddress,
     this.channel,
@@ -272,86 +281,106 @@ finally:
     return results;
   }
 
-  /// Pure read-only async health check for the Workstation's Mesh Gateway over
-  /// Mosquitto MQTT (`myfarm/+/gateway/heartbeat`, retained + LWT).
-  /// Verifies broker reachability, heartbeat freshness, and mesh packet traffic.
-  static Future<GatewayHealthStatus> checkGatewayHealth({
+  /// Pure read-only async health check for all farm Mesh/IoT Gateways over
+  /// Mosquitto MQTT (`myfarm/+/gateway/+/heartbeat` and legacy
+  /// `myfarm/+/gateway/heartbeat`, retained).
+  static Future<List<GatewayHealthStatus>> checkAllGatewaysHealth({
     String mqttHost = '127.0.0.1',
     int mqttPort = 1883,
     Set<String> knownGatewayMacs = const {},
   }) async {
     final now = DateTime.now().toUtc();
     try {
-      final state = await _fetchRetainedMqttHeartbeat(
+      final states = await _fetchRetainedMqttHeartbeats(
         host: mqttHost,
         port: mqttPort,
       );
-      if (state == null) {
-        return GatewayHealthStatus(
+      if (states.isEmpty) {
+        return [
+          GatewayHealthStatus(
+            level: GatewayHealthLevel.offline,
+            mqttConnected: true,
+            checkedAt: now,
+            detail:
+                'Mosquitto ($mqttHost:$mqttPort) reachable, but no Gateway heartbeat published yet.',
+          ),
+        ];
+      }
+
+      final results = states
+          .map((state) => _statusFromHeartbeat(state, now))
+          .toList();
+      results.sort((a, b) {
+        final levelCmp = a.level.index.compareTo(b.level.index);
+        if (levelCmp != 0) return levelCmp;
+        return (a.name ?? a.gatewayId ?? '').compareTo(
+          b.name ?? b.gatewayId ?? '',
+        );
+      });
+      return results;
+    } on SocketException {
+      return [
+        GatewayHealthStatus(
           level: GatewayHealthLevel.offline,
-          mqttConnected: true,
+          mqttConnected: false,
           checkedAt: now,
-          detail:
-              'Mosquitto ($mqttHost:$mqttPort) reachable, but no Gateway heartbeat published yet.',
-        );
-      }
-
-      final status = state['status'] as String? ?? 'offline';
-      final port = state['port'] as String?;
-      final mac = state['mac'] as String?;
-      final channel = (state['channel'] as num?)?.toInt();
-      final nodesSeen = (state['nodesSeen'] as num?)?.toInt() ?? 0;
-      final packetsReceived =
-          (state['packetsReceived'] as num?)?.toInt() ?? 0;
-      final lastHb = state['lastHeartbeatAt'] != null
-          ? DateTime.tryParse(state['lastHeartbeatAt'] as String)?.toUtc()
-          : null;
-      final lastPkt = state['lastPacketAt'] != null
-          ? DateTime.tryParse(state['lastPacketAt'] as String)?.toUtc()
-          : null;
-
-      if (status != 'online') {
-        return GatewayHealthStatus(
+          detail: 'Mosquitto MQTT broker unreachable at $mqttHost:$mqttPort.',
+        ),
+      ];
+    } catch (e) {
+      return [
+        GatewayHealthStatus(
           level: GatewayHealthLevel.offline,
-          port: port,
-          macAddress: mac,
-          channel: channel,
-          mqttConnected: true,
-          nodesSeen: nodesSeen,
-          packetsReceived: packetsReceived,
-          lastHeartbeatAt: lastHb,
-          lastPacketAt: lastPkt,
+          mqttConnected: false,
           checkedAt: now,
-          detail: 'Gateway offline (${state['reason'] ?? 'disconnected'}) • MQTT OK',
-        );
-      }
+          detail: 'Gateway health check failed: $e',
+        ),
+      ];
+    }
+  }
 
-      final hbAgeSec =
-          lastHb != null ? now.difference(lastHb).inSeconds : null;
-      final hbFresh = hbAgeSec != null && hbAgeSec <= 15;
-      final pktLabel = lastPkt != null
-          ? '${now.difference(lastPkt).inSeconds}s ago'
-          : 'none yet';
+  /// Backward-compatible single-gateway summary check.
+  static Future<GatewayHealthStatus> checkGatewayHealth({
+    String mqttHost = '127.0.0.1',
+    int mqttPort = 1883,
+    Set<String> knownGatewayMacs = const {},
+  }) async {
+    final all = await checkAllGatewaysHealth(
+      mqttHost: mqttHost,
+      mqttPort: mqttPort,
+      knownGatewayMacs: knownGatewayMacs,
+    );
+    return all.first;
+  }
 
-      if (hbFresh) {
-        return GatewayHealthStatus(
-          level: GatewayHealthLevel.healthy,
-          port: port,
-          macAddress: mac,
-          channel: channel,
-          mqttConnected: true,
-          nodesSeen: nodesSeen,
-          packetsReceived: packetsReceived,
-          lastHeartbeatAt: lastHb,
-          lastPacketAt: lastPkt,
-          checkedAt: now,
-          detail:
-              '${port ?? 'USB'}${mac != null ? ' • $mac' : ''} • Heartbeat ${hbAgeSec}s ago • $packetsReceived pkt(s) ($nodesSeen node(s), last pkt: $pktLabel) • MQTT OK',
-        );
-      }
+  static GatewayHealthStatus _statusFromHeartbeat(
+    Map<String, dynamic> state,
+    DateTime now,
+  ) {
+    final status = state['status'] as String? ?? 'offline';
+    final gatewayId = state['gatewayId'] as String?;
+    final name = state['name'] as String?;
+    final zone = state['zone'] as String?;
+    final protocol = (state['protocol'] as String?) ?? 'espnow';
+    final port = state['port'] as String?;
+    final mac = state['mac'] as String?;
+    final channel = (state['channel'] as num?)?.toInt();
+    final nodesSeen = (state['nodesSeen'] as num?)?.toInt() ?? 0;
+    final packetsReceived = (state['packetsReceived'] as num?)?.toInt() ?? 0;
+    final lastHb = state['lastHeartbeatAt'] != null
+        ? DateTime.tryParse(state['lastHeartbeatAt'] as String)?.toUtc()
+        : null;
+    final lastPkt = state['lastPacketAt'] != null
+        ? DateTime.tryParse(state['lastPacketAt'] as String)?.toUtc()
+        : null;
 
+    if (status != 'online') {
       return GatewayHealthStatus(
-        level: GatewayHealthLevel.degraded,
+        level: GatewayHealthLevel.offline,
+        gatewayId: gatewayId,
+        name: name,
+        zone: zone,
+        protocol: protocol,
         port: port,
         macAddress: mac,
         channel: channel,
@@ -362,28 +391,61 @@ finally:
         lastPacketAt: lastPkt,
         checkedAt: now,
         detail:
-            'Heartbeat stale (${hbAgeSec ?? '?'}s) on ${port ?? 'USB'} • $packetsReceived pkt(s) received (last pkt: $pktLabel)',
-      );
-    } on SocketException {
-      return GatewayHealthStatus(
-        level: GatewayHealthLevel.offline,
-        mqttConnected: false,
-        checkedAt: now,
-        detail: 'Mosquitto MQTT broker unreachable at $mqttHost:$mqttPort.',
-      );
-    } catch (e) {
-      return GatewayHealthStatus(
-        level: GatewayHealthLevel.offline,
-        mqttConnected: false,
-        checkedAt: now,
-        detail: 'Gateway health check failed: $e',
+            'Gateway offline (${state['reason'] ?? 'disconnected'}) • MQTT OK',
       );
     }
+
+    final hbAgeSec = lastHb != null ? now.difference(lastHb).inSeconds : null;
+    final hbFresh = hbAgeSec != null && hbAgeSec <= 15;
+    final pktLabel = lastPkt != null
+        ? '${now.difference(lastPkt).inSeconds}s ago'
+        : 'none yet';
+
+    if (hbFresh) {
+      return GatewayHealthStatus(
+        level: GatewayHealthLevel.healthy,
+        gatewayId: gatewayId,
+        name: name,
+        zone: zone,
+        protocol: protocol,
+        port: port,
+        macAddress: mac,
+        channel: channel,
+        mqttConnected: true,
+        nodesSeen: nodesSeen,
+        packetsReceived: packetsReceived,
+        lastHeartbeatAt: lastHb,
+        lastPacketAt: lastPkt,
+        checkedAt: now,
+        detail:
+            '${port ?? protocol.toUpperCase()}${mac != null ? ' • $mac' : ''} • Heartbeat ${hbAgeSec}s ago • $packetsReceived pkt(s) ($nodesSeen node(s), last pkt: $pktLabel) • MQTT OK',
+      );
+    }
+
+    return GatewayHealthStatus(
+      level: GatewayHealthLevel.degraded,
+      gatewayId: gatewayId,
+      name: name,
+      zone: zone,
+      protocol: protocol,
+      port: port,
+      macAddress: mac,
+      channel: channel,
+      mqttConnected: true,
+      nodesSeen: nodesSeen,
+      packetsReceived: packetsReceived,
+      lastHeartbeatAt: lastHb,
+      lastPacketAt: lastPkt,
+      checkedAt: now,
+      detail:
+          'Heartbeat stale (${hbAgeSec ?? '?'}s) on ${port ?? protocol.toUpperCase()} • $packetsReceived pkt(s) received (last pkt: $pktLabel)',
+    );
   }
 
-  /// Minimal zero-dependency MQTT v3.1.1 reader that fetches the retained
-  /// `myfarm/+/gateway/heartbeat` payload directly from Mosquitto over TCP.
-  static Future<Map<String, dynamic>?> _fetchRetainedMqttHeartbeat({
+  /// Minimal zero-dependency MQTT v3.1.1 reader that fetches all retained
+  /// `myfarm/+/gateway/+/heartbeat` and legacy `myfarm/+/gateway/heartbeat`
+  /// payloads directly from Mosquitto over TCP.
+  static Future<List<Map<String, dynamic>>> _fetchRetainedMqttHeartbeats({
     required String host,
     required int port,
   }) async {
@@ -393,8 +455,10 @@ finally:
       timeout: const Duration(seconds: 2),
     );
     try {
-      // 1. MQTT CONNECT (v3.1.1, clean session, clientId "myfarm_hc")
-      final clientId = utf8.encode('myfarm_hc');
+      // 1. MQTT CONNECT (v3.1.1, clean session, unique clientId)
+      final clientId = utf8.encode(
+        'myfarm_hc_${DateTime.now().microsecondsSinceEpoch % 100000}',
+      );
       final connectPayload = <int>[
         0x00, 0x04, ...utf8.encode('MQTT'), // protocol name
         0x04, // protocol level 4 (3.1.1)
@@ -404,27 +468,30 @@ finally:
       ];
       socket.add([0x10, connectPayload.length, ...connectPayload]);
 
-      // 2. MQTT SUBSCRIBE to "myfarm/+/gateway/heartbeat" (QoS 0)
-      final topic = utf8.encode('myfarm/+/gateway/heartbeat');
+      // 2. MQTT SUBSCRIBE to both multi-gateway and legacy heartbeat topics
+      final multiTopic = utf8.encode('myfarm/+/gateway/+/heartbeat');
+      final legacyTopic = utf8.encode('myfarm/+/gateway/heartbeat');
       final subPayload = <int>[
         0x00, 0x01, // packet id = 1
-        (topic.length >> 8) & 0xFF, topic.length & 0xFF, ...topic,
+        (multiTopic.length >> 8) & 0xFF, multiTopic.length & 0xFF,
+        ...multiTopic,
+        0x00, // QoS 0
+        (legacyTopic.length >> 8) & 0xFF, legacyTopic.length & 0xFF,
+        ...legacyTopic,
         0x00, // QoS 0
       ];
       socket.add([0x82, subPayload.length, ...subPayload]);
       await socket.flush();
 
-      // 3. Read bytes for up to 1.5s and extract the PUBLISH JSON payload
+      // 3. Collect all retained PUBLISH packets within a short window
       final buf = <int>[];
       await for (final chunk in socket.timeout(
-        const Duration(milliseconds: 1500),
+        const Duration(milliseconds: 600),
         onTimeout: (sink) => sink.close(),
       )) {
         buf.addAll(chunk);
-        final parsed = _extractMqttPublishJson(buf);
-        if (parsed != null) return parsed;
       }
-      return _extractMqttPublishJson(buf);
+      return _extractAllMqttPublishJson(buf);
     } finally {
       try {
         socket.add(const [0xE0, 0x00]); // DISCONNECT
@@ -433,7 +500,8 @@ finally:
     }
   }
 
-  static Map<String, dynamic>? _extractMqttPublishJson(List<int> buf) {
+  static List<Map<String, dynamic>> _extractAllMqttPublishJson(List<int> buf) {
+    final byKey = <String, Map<String, dynamic>>{};
     var i = 0;
     while (i + 2 <= buf.length) {
       final header = buf[i++];
@@ -450,23 +518,35 @@ finally:
       final end = i + remLen;
       if (packetType == 3 && i + 2 <= end) {
         final topicLen = (buf[i] << 8) | buf[i + 1];
-        var payloadStart = i + 2 + topicLen;
+        final topicStart = i + 2;
+        final topicEnd = topicStart + topicLen;
+        var payloadStart = topicEnd;
         final qos = (header >> 1) & 0x03;
         if (qos > 0) payloadStart += 2;
-        if (payloadStart < end) {
+        if (topicEnd <= end && payloadStart < end) {
+          final topic = utf8.decode(
+            buf.sublist(topicStart, topicEnd),
+            allowMalformed: true,
+          );
           final text = utf8.decode(
             buf.sublist(payloadStart, end),
             allowMalformed: true,
           );
           try {
             final decoded = jsonDecode(text);
-            if (decoded is Map<String, dynamic>) return decoded;
+            if (decoded is Map<String, dynamic>) {
+              final key =
+                  (decoded['gatewayId'] as String?) ??
+                  (decoded['mac'] as String?) ??
+                  topic;
+              byKey[key] = decoded;
+            }
           } catch (_) {}
         }
       }
       i = end;
     }
-    return null;
+    return byKey.values.toList();
   }
 
   static String? _findArduinoCli() {

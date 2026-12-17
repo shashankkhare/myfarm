@@ -597,7 +597,7 @@ class _GatewayHealthCard extends StatefulWidget {
 }
 
 class _GatewayHealthCardState extends State<_GatewayHealthCard> {
-  GatewayHealthStatus? _status;
+  List<GatewayHealthStatus> _gateways = const [];
   bool _checking = false;
   Timer? _pollTimer;
 
@@ -625,26 +625,32 @@ class _GatewayHealthCardState extends State<_GatewayHealthCard> {
         .map((a) => (a.attributes['mac'] ?? a.code ?? '').toString())
         .where((m) => m.isNotEmpty)
         .toSet();
-    final result = await Esp32NodeProvisioner.checkGatewayHealth(
+    final results = await Esp32NodeProvisioner.checkAllGatewaysHealth(
       knownGatewayMacs: knownGatewayMacs,
     );
     if (!mounted) return;
     setState(() {
-      _status = result;
+      _gateways = results;
       _checking = false;
     });
   }
 
+  Color _levelColor(GatewayHealthLevel? level) => switch (level) {
+        GatewayHealthLevel.healthy => FarmTheme.forestGreen,
+        GatewayHealthLevel.degraded => Colors.amber.shade800,
+        GatewayHealthLevel.offline => Colors.red.shade700,
+        null => Colors.grey.shade600,
+      };
+
   @override
   Widget build(BuildContext context) {
-    final s = _status;
-    final Color statusColor = switch (s?.level) {
-      GatewayHealthLevel.healthy => FarmTheme.forestGreen,
-      GatewayHealthLevel.degraded => Colors.amber.shade800,
-      GatewayHealthLevel.offline => Colors.red.shade700,
-      null => Colors.grey.shade600,
-    };
-    final IconData statusIcon = switch (s?.level) {
+    final primary = _gateways.isNotEmpty ? _gateways.first : null;
+    final onlineCount = _gateways
+        .where((g) => g.level == GatewayHealthLevel.healthy)
+        .length;
+    final multiMode = _gateways.length > 1;
+    final statusColor = _levelColor(primary?.level);
+    final IconData statusIcon = switch (primary?.level) {
       GatewayHealthLevel.healthy => Icons.router_rounded,
       GatewayHealthLevel.degraded => Icons.warning_amber_rounded,
       GatewayHealthLevel.offline => Icons.portable_wifi_off_rounded,
@@ -654,72 +660,115 @@ class _GatewayHealthCardState extends State<_GatewayHealthCard> {
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: statusColor.withValues(alpha: 0.14),
-              child: Icon(statusIcon, size: 20, color: statusColor),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 18,
+                  backgroundColor: statusColor.withValues(alpha: 0.14),
+                  child: Icon(statusIcon, size: 20, color: statusColor),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Workstation Mesh Gateway',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
+                      Row(
+                        children: [
+                          Text(
+                            multiMode
+                                ? 'Farm Mesh Gateways (${_gateways.length})'
+                                : 'Workstation Mesh Gateway',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: statusColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              _checking
+                                  ? 'Checking...'
+                                  : multiMode
+                                      ? '$onlineCount/${_gateways.length} Online'
+                                      : (primary?.level.label ?? 'Unknown'),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: statusColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      if (!multiMode)
+                        Text(
+                          _checking
+                              ? 'Running async health check on USB & Gateway bridge...'
+                              : (primary?.detail ?? 'Not checked yet.'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade700,
+                          ),
                         ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: 'Re-check Gateway Health',
+                  onPressed: _checking ? null : _runHealthCheck,
+                  icon: _checking
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            ),
+            if (multiMode) ...[
+              const SizedBox(height: 8),
+              const Divider(height: 1),
+              const SizedBox(height: 6),
+              for (final gw in _gateways)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.circle,
+                        size: 9,
+                        color: _levelColor(gw.level),
                       ),
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
+                      Expanded(
                         child: Text(
-                          _checking
-                              ? 'Checking...'
-                              : (s?.level.label ?? 'Unknown'),
+                          '${gw.name ?? gw.gatewayId ?? gw.port ?? 'Gateway'}'
+                          '${gw.zone != null ? ' [${gw.zone}]' : ''} '
+                          '(${gw.protocol.toUpperCase()}) — ${gw.detail}',
                           style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: statusColor,
+                            fontSize: 11.5,
+                            color: Colors.grey.shade800,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    _checking
-                        ? 'Running async health check on USB & Gateway bridge...'
-                        : (s?.detail ?? 'Not checked yet.'),
-                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton(
-              tooltip: 'Re-check Gateway Health',
-              onPressed: _checking ? null : _runHealthCheck,
-              icon: _checking
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.refresh_rounded),
-            ),
+                ),
+            ],
           ],
         ),
       ),

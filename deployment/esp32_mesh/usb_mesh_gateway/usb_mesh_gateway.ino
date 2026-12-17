@@ -115,7 +115,14 @@ void loop() {
         emitGatewayHello();
       } else if (serialLine.startsWith("{")) {
         MeshPacket pkt;
-        pkt.msgId = ((uint32_t)esp_random() ^ (++seqCounter));
+        uint32_t deterministicId = 0;
+        JsonDocument cmdDoc;
+        if (deserializeJson(cmdDoc, serialLine) == DeserializationError::Ok) {
+          deterministicId = cmdDoc["cmdId"] | (uint32_t)0;
+        }
+        pkt.msgId = deterministicId != 0
+            ? deterministicId
+            : ((uint32_t)esp_random() ^ (++seqCounter));
         pkt.ttl = MESH_TTL;
         strncpy(pkt.json, serialLine.c_str(), sizeof(pkt.json) - 1);
         pkt.json[sizeof(pkt.json) - 1] = '\0';
